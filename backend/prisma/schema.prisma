@@ -1,0 +1,568 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  SEO_MANAGER
+  SEO_EXECUTIVE
+  VIEWER
+}
+
+enum CampaignStatus {
+  ACTIVE
+  PAUSED
+  COMPLETED
+  ARCHIVED
+}
+
+enum OpportunityType {
+  GUEST_POST
+  RESOURCE_PAGE
+  BUSINESS_DIRECTORY
+  BROKEN_LINK
+  UNLINKED_MENTION
+  COMPETITOR_GAP
+  EDITORIAL
+}
+
+enum OpportunityStatus {
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  IN_OUTREACH
+  BACKLINK_ACQUIRED
+  ARCHIVED
+}
+
+enum OutreachStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SCHEDULED
+  SENT
+  REPLIED
+  INTERESTED
+  REJECTED
+  LINK_ACQUIRED
+}
+
+enum BacklinkStatus {
+  LIVE
+  LOST
+  CHANGED
+  PENDING_VERIFICATION
+  UNABLE_TO_VERIFY
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum ScheduleFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+  CUSTOM
+}
+
+model Organization {
+  id           String                  @id @default(uuid())
+  name         String
+  slug         String                  @unique
+  plan         String                  @default("free")
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+
+  members      OrganizationMember[]
+  clients      Client[]
+  integrations IntegrationCredential[]
+  notifications Notification[]
+}
+
+model User {
+  id                    String                @id @default(uuid())
+  email                 String                @unique
+  passwordHash          String
+  firstName             String
+  lastName              String
+  avatarUrl             String?
+  isActive              Boolean               @default(true)
+  emailVerified         Boolean               @default(false)
+  lastLoginAt           DateTime?
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  memberships           OrganizationMember[]
+  refreshTokens         RefreshToken[]
+  activityLogs          ActivityLog[]
+  assignedOpportunities BacklinkOpportunity[] @relation("AssignedTo")
+  assignedCampaigns     OutreachCampaign[]    @relation("CampaignAssignedTo")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  token     String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([token])
+}
+
+model OrganizationMember {
+  id             String       @id @default(uuid())
+  organizationId String
+  userId         String
+  role           UserRole     @default(SEO_EXECUTIVE)
+  invitedAt      DateTime     @default(now())
+  joinedAt       DateTime?
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+  @@index([userId])
+}
+
+model Client {
+  id                 String                @id @default(uuid())
+  organizationId     String
+  name               String
+  websiteUrl         String
+  industry           String?
+  country            String?
+  targetMarket       String?
+  language           String                @default("en")
+  description        String?
+  logoUrl            String?
+  campaignStatus     CampaignStatus        @default(ACTIVE)
+  assignedMemberId   String?
+  aiAnalysis         Json?                 // Stores AI website analysis result
+  aiAnalysisStatus   String                @default("pending") // pending, running, completed, failed
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  organization       Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  keywords           ClientKeyword[]
+  competitors        Competitor[]
+  targetUrls         ClientTargetUrl[]
+  discoveryCampaigns DiscoveryCampaign[]
+  opportunities      BacklinkOpportunity[]
+  acquiredBacklinks  AcquiredBacklink[]
+  outreachCampaigns  OutreachCampaign[]
+  reports            Report[]
+  excludedDomains    ExcludedDomain[]
+
+  @@index([organizationId])
+}
+
+model ClientKeyword {
+  id        String   @id @default(uuid())
+  clientId  String
+  keyword   String
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+}
+
+model ClientTargetUrl {
+  id        String   @id @default(uuid())
+  clientId  String
+  url       String
+  label     String?
+  createdAt DateTime @default(now())
+
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+}
+
+model Competitor {
+  id        String   @id @default(uuid())
+  clientId  String
+  domain    String
+  notes     String?
+  createdAt DateTime @default(now())
+
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+}
+
+model ExcludedDomain {
+  id        String   @id @default(uuid())
+  clientId  String
+  domain    String
+  reason    String?
+  createdAt DateTime @default(now())
+
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([clientId, domain])
+  @@index([clientId])
+}
+
+model DiscoveryCampaign {
+  id               String             @id @default(uuid())
+  clientId         String
+  name             String
+  status           JobStatus          @default(QUEUED)
+  scheduleFreq     ScheduleFrequency?
+  scheduleCron     String?
+  isRecurring      Boolean            @default(false)
+  nextRunAt        DateTime?
+  lastRunAt        DateTime?
+  config           Json               @default("{}") // max queries, categories, min score, etc.
+  totalQueries     Int                @default(0)
+  totalResults     Int                @default(0)
+  newOpportunities Int                @default(0)
+  startedAt        DateTime?
+  completedAt      DateTime?
+  errorMessage     String?
+  triggeredBy      String?            // userId or 'scheduler'
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  client           Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  queries          DiscoveryQuery[]
+  jobs             DiscoveryJob[]
+
+  @@index([clientId])
+  @@index([status])
+}
+
+model DiscoveryQuery {
+  id            String                @id @default(uuid())
+  campaignId    String
+  queryText     String
+  category      OpportunityType
+  keyword       String?
+  resultsCount  Int                   @default(0)
+  executedAt    DateTime?
+  status        String                @default("pending") // pending, running, completed, failed
+  createdAt     DateTime              @default(now())
+
+  campaign      DiscoveryCampaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  opportunities BacklinkOpportunity[]
+
+  @@index([campaignId])
+}
+
+model DiscoveryJob {
+  id           String            @id @default(uuid())
+  campaignId   String
+  jobId        String            @unique // BullMQ job ID
+  status       JobStatus         @default(QUEUED)
+  progress     Int               @default(0)
+  log          String?           @db.Text
+  startedAt    DateTime?
+  completedAt  DateTime?
+  failedAt     DateTime?
+  errorMessage String?
+  createdAt    DateTime          @default(now())
+
+  campaign     DiscoveryCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId])
+  @@index([jobId])
+}
+
+model BacklinkOpportunity {
+  id                String                @id @default(uuid())
+  clientId          String
+  queryId           String?
+  websiteUrl        String
+  domain            String
+  pageTitle         String?
+  metaDescription   String?               @db.Text
+  opportunityType   OpportunityType
+  relevantKeyword   String?
+  sourceQuery       String?
+  country           String?
+  language          String?
+  confidenceScore   Int                   @default(0) // 0-100
+  aiScoreBreakdown  Json?                 // detailed scoring per factor
+  aiExplanation     String?               @db.Text
+  status            OpportunityStatus     @default(PENDING_REVIEW)
+  priority          String                @default("low") // high, medium, low
+  proposedTargetUrl String?
+  // SEO metrics from provider (nullable, never fabricated)
+  domainRating      Float?
+  domainAuthority   Float?
+  organicTraffic    Int?
+  referringDomains  Int?
+  spamScore         Float?
+  metricsProvider   String?               // "ahrefs", "dataforseo", etc.
+  metricsUpdatedAt  DateTime?
+  // Contact info
+  contactDiscovered Boolean               @default(false)
+  // Outreach
+  outreachEmailId   String?
+  assignedToId      String?
+  discoveredAt      DateTime              @default(now())
+  reviewedAt        DateTime?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  client            Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  query             DiscoveryQuery?       @relation(fields: [queryId], references: [id])
+  assignedTo        User?                 @relation("AssignedTo", fields: [assignedToId], references: [id])
+  contacts          Contact[]
+  outreachEmails    OutreachEmail[]
+  acquiredBacklinks AcquiredBacklink[]
+  evidence          OpportunityEvidence[]
+
+  @@unique([clientId, websiteUrl])
+  @@index([clientId])
+  @@index([status])
+  @@index([opportunityType])
+  @@index([confidenceScore])
+  @@index([domain])
+}
+
+model OpportunityEvidence {
+  id            String              @id @default(uuid())
+  opportunityId String
+  evidenceType  String              // "page_content", "search_result", "link_check", "ai_analysis"
+  content       String              @db.Text
+  sourceUrl     String?
+  capturedAt    DateTime            @default(now())
+
+  opportunity   BacklinkOpportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  @@index([opportunityId])
+}
+
+model Contact {
+  id              String               @id @default(uuid())
+  opportunityId   String?
+  clientId        String?
+  name            String?
+  position        String?
+  email           String?
+  website         String?
+  sourceUrl       String?
+  confidenceLevel String               @default("low") // low, medium, high
+  verified        Boolean              @default(false)
+  optedOut        Boolean              @default(false)
+  notes           String?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  opportunity     BacklinkOpportunity? @relation(fields: [opportunityId], references: [id])
+
+  @@index([opportunityId])
+  @@index([email])
+}
+
+model OutreachCampaign {
+  id              String         @id @default(uuid())
+  clientId        String
+  name            String
+  status          OutreachStatus @default(DRAFT)
+  fromName        String?
+  fromEmail       String?
+  replyToEmail    String?
+  assignedToId    String?
+  scheduledAt     DateTime?
+  sentAt          DateTime?
+  totalEmails     Int            @default(0)
+  sentCount       Int            @default(0)
+  repliedCount    Int            @default(0)
+  interestedCount Int            @default(0)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  client          Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  assignedTo      User?          @relation("CampaignAssignedTo", fields: [assignedToId], references: [id])
+  emails          OutreachEmail[]
+
+  @@index([clientId])
+  @@index([status])
+}
+
+model OutreachEmail {
+  id             String                @id @default(uuid())
+  campaignId     String?
+  opportunityId  String?
+  clientId       String?
+  subject        String
+  bodyHtml       String                @db.Text
+  bodyText       String?               @db.Text
+  toEmail        String?
+  toName         String?
+  fromEmail      String?
+  fromName       String?
+  status         OutreachStatus        @default(DRAFT)
+  providerId     String?               // message ID from email provider
+  providerName   String?               // "gmail", "resend"
+  approvedBy     String?
+  approvedAt     DateTime?
+  scheduledAt    DateTime?
+  sentAt         DateTime?
+  openedAt       DateTime?
+  repliedAt      DateTime?
+  followUpCount  Int                   @default(0)
+  lastFollowUpAt DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  campaign       OutreachCampaign?     @relation(fields: [campaignId], references: [id])
+  opportunity    BacklinkOpportunity?  @relation(fields: [opportunityId], references: [id])
+  activities     EmailActivity[]
+
+  @@index([campaignId])
+  @@index([opportunityId])
+  @@index([status])
+}
+
+model EmailActivity {
+  id           String        @id @default(uuid())
+  emailId      String
+  activityType String        // sent, opened, replied, bounced, failed
+  metadata     Json?
+  occurredAt   DateTime      @default(now())
+
+  email        OutreachEmail @relation(fields: [emailId], references: [id], onDelete: Cascade)
+
+  @@index([emailId])
+}
+
+model AcquiredBacklink {
+  id              String                 @id @default(uuid())
+  clientId        String
+  opportunityId   String?
+  sourceUrl       String
+  sourceDomain    String
+  targetUrl       String
+  anchorText      String?
+  isFollow        Boolean?
+  isSponsored     Boolean                @default(false)
+  isUgc           Boolean                @default(false)
+  status          BacklinkStatus         @default(PENDING_VERIFICATION)
+  firstVerifiedAt DateTime?
+  lastCheckedAt   DateTime?
+  lastLiveAt      DateTime?
+  lostAt          DateTime?
+  notes           String?
+  addedManually   Boolean                @default(false)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  client          Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  opportunity     BacklinkOpportunity?   @relation(fields: [opportunityId], references: [id])
+  verifications   BacklinkVerification[]
+
+  @@unique([clientId, sourceUrl, targetUrl])
+  @@index([clientId])
+  @@index([status])
+  @@index([sourceDomain])
+}
+
+model BacklinkVerification {
+  id             String           @id @default(uuid())
+  backlinkId     String
+  status         BacklinkStatus
+  httpStatus     Int?
+  linkFound      Boolean?
+  anchorText     String?
+  isFollow       Boolean?
+  pageAccessible Boolean?
+  errorMessage   String?
+  checkedAt      DateTime         @default(now())
+
+  backlink       AcquiredBacklink @relation(fields: [backlinkId], references: [id], onDelete: Cascade)
+
+  @@index([backlinkId])
+}
+
+model IntegrationCredential {
+  id             String       @id @default(uuid())
+  organizationId String
+  provider       String       // "openai", "brave", "ahrefs", "dataforseo", "gmail", "resend", "gsc"
+  encryptedData  String       @db.Text // AES-256 encrypted JSON
+  isActive       Boolean      @default(true)
+  lastTestedAt   DateTime?
+  testStatus     String?      // "ok", "failed"
+  testMessage    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, provider])
+  @@index([organizationId])
+}
+
+model ActivityLog {
+  id             String   @id @default(uuid())
+  userId         String?
+  organizationId String?
+  action         String
+  entityType     String?
+  entityId       String?
+  metadata       Json?
+  ipAddress      String?
+  userAgent      String?
+  createdAt      DateTime @default(now())
+
+  user           User?    @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([organizationId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+model Notification {
+  id             String       @id @default(uuid())
+  organizationId String
+  userId         String?
+  title          String
+  message        String
+  type           String       @default("info") // info, success, warning, error
+  isRead         Boolean      @default(false)
+  entityType     String?
+  entityId       String?
+  createdAt      DateTime     @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([isRead])
+}
+
+model Report {
+  id          String   @id @default(uuid())
+  clientId    String
+  name        String
+  periodStart DateTime
+  periodEnd   DateTime
+  status      String   @default("generating") // generating, ready, failed
+  fileUrl     String?  // path to generated PDF
+  csvUrl      String?  // path to CSV
+  summary     Json?    // report data snapshot
+  generatedBy String?
+  createdAt   DateTime @default(now())
+
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([clientId])
+}

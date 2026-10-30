@@ -1,0 +1,113 @@
+version: '3.8'
+
+services:
+  # ==========================================
+  # PostgreSQL 15 Production Database
+  # ==========================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: linkplotting-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-linkplotting_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-linkplotting_production_password_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-linkplotting_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-linkplotting_user} -d ${POSTGRES_DB:-linkplotting_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - linkplotting-net
+
+  # ==========================================
+  # Redis 7 In-Memory Cache & Queue
+  # ==========================================
+  redis:
+    image: redis:7-alpine
+    container_name: linkplotting-redis
+    restart: always
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - linkplotting-net
+
+  # ==========================================
+  # LinkPlotting Node.js Backend API
+  # ==========================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: linkplotting-backend
+    restart: always
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-linkplotting_user}:${POSTGRES_PASSWORD:-linkplotting_production_password_2026}@postgres:5432/${POSTGRES_DB:-linkplotting_db}?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-super-secret-jwt-key-min-32-chars-linkplotting-prod}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-super-secret-refresh-key-min-32-chars-linkplotting-prod}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost,https://linkplotting.yourdomain.com}
+    volumes:
+      - backend_data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - linkplotting-net
+
+  # ==========================================
+  # LinkPlotting React Frontend (Vite + Nginx)
+  # ==========================================
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: linkplotting-frontend
+    restart: always
+    depends_on:
+      - backend
+    networks:
+      - linkplotting-net
+
+  # ==========================================
+  # Public Reverse Proxy & Gateway
+  # ==========================================
+  gateway:
+    image: nginx:1.27-alpine
+    container_name: linkplotting-gateway
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - linkplotting-net
+
+volumes:
+  postgres_data:
+    name: linkplotting_postgres_data
+  redis_data:
+    name: linkplotting_redis_data
+  backend_data:
+    name: linkplotting_backend_data
+
+networks:
+  linkplotting-net:
+    name: linkplotting-network
+    driver: bridge

@@ -1,0 +1,84 @@
+version: '3.8'
+
+services:
+  # ==========================================
+  # PostgreSQL 15 Database Service
+  # ==========================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: linkplotting-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-linkplotting_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-linkplotting_secret_password}
+      POSTGRES_DB: ${POSTGRES_DB:-linkplotting_db}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-linkplotting_user} -d ${POSTGRES_DB:-linkplotting_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - linkplotting-network
+
+  # ==========================================
+  # Redis 7 In-Memory Cache & BullMQ Queue Service
+  # ==========================================
+  redis:
+    image: redis:7-alpine
+    container_name: linkplotting-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - linkplotting-network
+
+  # ==========================================
+  # pgAdmin 4 - Optional Web GUI for Database Management
+  # ==========================================
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: linkplotting-pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@linkplotting.demo}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-Admin@123456}
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "${PGADMIN_PORT:-5050}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - linkplotting-network
+
+volumes:
+  postgres_data:
+    driver: local
+    name: linkplotting_postgres_data
+  redis_data:
+    driver: local
+    name: linkplotting_redis_data
+  pgadmin_data:
+    driver: local
+    name: linkplotting_pgadmin_data
+
+networks:
+  linkplotting-network:
+    driver: bridge
+    name: linkplotting-net
