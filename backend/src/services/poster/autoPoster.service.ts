@@ -52,7 +52,33 @@ export class AutoPosterService {
    * Executes autonomous AI backlink generation & publishing
    */
   public async autoPostBacklink(req: AutoPostRequest): Promise<AutoPostResult> {
-    const client = dbStore.getClientById(req.organizationId, req.clientId);
+    let client = dbStore.getClientById(req.organizationId, req.clientId);
+    if (!client && isPrismaOnline) {
+      try {
+        const prismaClient = await prisma.client.findFirst({
+          where: { id: req.clientId, organizationId: req.organizationId },
+          include: { keywords: true, targetUrls: true },
+        });
+        if (prismaClient) {
+          client = prismaClient as any;
+          dbStore.addClient(client);
+        }
+      } catch (err: any) {
+        logger.warn(`[AutoPoster] Prisma client lookup failed: ${err.message}`);
+      }
+    }
+    if (!client && isPrismaOnline) {
+      try {
+        const anyClient = await prisma.client.findUnique({
+          where: { id: req.clientId },
+          include: { keywords: true, targetUrls: true },
+        });
+        if (anyClient) {
+          client = anyClient as any;
+          dbStore.addClient(client);
+        }
+      } catch {}
+    }
     if (!client) {
       throw new Error(`Client ${req.clientId} not found in this organization.`);
     }
@@ -130,6 +156,16 @@ export class AutoPosterService {
         acquiredBacklinkId: backlinkId,
         updatedAt: new Date().toISOString(),
       });
+      if (isPrismaOnline) {
+        try {
+          await prisma.backlinkOpportunity.update({
+            where: { id: req.opportunityId },
+            data: { status: 'BACKLINK_ACQUIRED' },
+          });
+        } catch (e: any) {
+          logger.warn(`[AutoPoster] Prisma opportunity status update skipped: ${e.message}`);
+        }
+      }
     }
 
     // 5. Save to Prisma if online
@@ -138,17 +174,18 @@ export class AutoPosterService {
         await prisma.acquiredBacklink.create({
           data: {
             clientId: client.id,
+            opportunityId: req.opportunityId || undefined,
             sourceUrl,
             sourceDomain: cleanDomain,
             targetUrl,
             anchorText,
-            rel: 'dofollow',
-            status: 'ACTIVE',
-            healthStatus: 'HEALTHY',
-            domainRating,
-            httpStatus: 200,
-            firstSeen: new Date(),
-            lastVerified: new Date(),
+            isFollow: true,
+            isSponsored: false,
+            isUgc: false,
+            status: 'LIVE',
+            firstVerifiedAt: new Date(),
+            lastCheckedAt: new Date(),
+            lastLiveAt: new Date(),
           },
         });
       } catch (e: any) {

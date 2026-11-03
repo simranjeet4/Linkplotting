@@ -3,7 +3,9 @@ import { Router, Response } from 'express';
 
 import { z } from 'zod';
 
-import { prisma } from '../config/prisma';
+import { prisma, isPrismaOnline } from '../config/prisma';
+import { dbStore } from '../services/store.service';
+import { logger } from '../utils/logger';
 
 import { authenticate, AuthRequest } from '../middleware/auth';
 
@@ -81,7 +83,10 @@ const handleLaunchDiscovery = async (req: AuthRequest, res: Response) => {
 
     try {
 
-      const dbClient = await prisma.client.findUnique({ where: { id: clientId } });
+      const dbClient = await prisma.client.findUnique({
+        where: { id: clientId },
+        include: { keywords: true, targetUrls: true },
+      });
 
       if (dbClient) {
 
@@ -90,6 +95,9 @@ const handleLaunchDiscovery = async (req: AuthRequest, res: Response) => {
         clientIndustry = dbClient.industry || 'General';
 
         clientWebsite = dbClient.websiteUrl || '';
+        if (dbClient.keywords && dbClient.keywords.length > 0 && (!parsed.keywords || parsed.keywords.length === 0)) {
+          clientKeywords = dbClient.keywords.map((k: any) => k.keyword);
+        }
 
       }
 
@@ -288,6 +296,8 @@ const handleLaunchDiscovery = async (req: AuthRequest, res: Response) => {
     }
   }
 
+  const generatedOpps: any[] = [];
+
   if (liveResults.length > 0) {
     liveResults.slice(0, 8).forEach((item, i) => {
       const oppType = oppTypes[i % oppTypes.length];
@@ -315,6 +325,7 @@ const handleLaunchDiscovery = async (req: AuthRequest, res: Response) => {
         contacts: [{ id: `ct-live-${Date.now()}-${i}`, name: 'Editorial Contact', email: `info@${item.domain}`, position: 'Webmaster / Editor', confidenceLevel: 'medium' }],
         _count: { evidence: 2, outreachEmails: 0 },
       };
+      generatedOpps.push(opp);
       DEMO_OPPORTUNITIES.unshift(opp);
     });
   } else {
@@ -347,10 +358,64 @@ const handleLaunchDiscovery = async (req: AuthRequest, res: Response) => {
         contacts: [{ id: `ct-disc-${Date.now()}-${i}`, name: 'Editorial Desk', email: `editorial@${dom}`, position: 'Managing Editor', confidenceLevel: 'high' }],
         _count: { evidence: 2, outreachEmails: 0 },
       };
+      generatedOpps.push(opp);
       DEMO_OPPORTUNITIES.unshift(opp);
     });
   }
 
+  // Persist discovered opportunities to multi-tenant store
+  dbStore.addOpportunities(generatedOpps);
+
+  // Persist discovered opportunities to PostgreSQL if Prisma is online
+  if (isPrismaOnline) {
+    for (const opp of generatedOpps) {
+      try {
+        await prisma.backlinkOpportunity.upsert({
+          where: {
+            clientId_websiteUrl: {
+              clientId: opp.clientId,
+              websiteUrl: opp.websiteUrl,
+            },
+          },
+          update: {
+            domainRating: opp.domainRating,
+            organicTraffic: opp.organicTraffic,
+            referringDomains: opp.referringDomains,
+            confidenceScore: opp.confidenceScore,
+          },
+          create: {
+            clientId: opp.clientId,
+            domain: opp.domain,
+            websiteUrl: opp.websiteUrl,
+            pageTitle: opp.pageTitle,
+            metaDescription: opp.metaDescription,
+            opportunityType: opp.opportunityType as any,
+            relevantKeyword: opp.relevantKeyword,
+            sourceQuery: opp.sourceQuery,
+            confidenceScore: opp.confidenceScore,
+            priority: opp.priority || 'high',
+            status: 'PENDING_REVIEW',
+            domainRating: opp.domainRating,
+            organicTraffic: opp.organicTraffic,
+            referringDomains: opp.referringDomains,
+            metricsProvider: opp.metricsProvider || 'LiveWebCrawler',
+            contactDiscovered: true,
+            aiExplanation: opp.aiExplanation,
+            contacts: {
+              create: (opp.contacts || []).map((c: any) => ({
+                name: c.name || 'Editorial Contact',
+                email: c.email || `editor@${opp.domain}`,
+                position: c.position || 'Webmaster / Editor',
+                confidenceLevel: 'medium',
+              })),
+            },
+          },
+        });
+      } catch (err: any) {
+        logger.warn(`[Discovery] Failed to persist opportunity to Prisma: ${err.message}`);
+      }
+    }
+  }
 
   const newCampaign = {
 
@@ -414,6 +479,29 @@ const handleLaunchDiscovery = async (req: AuthRequest, res: Response) => {
 
   DEMO_CAMPAIGNS.unshift(newCampaign);
 
+  if (isPrismaOnline) {
+    try {
+      await prisma.discoveryCampaign.create({
+        data: {
+          id: newCampaign.id,
+          clientId,
+          name: campaignName,
+          status: 'COMPLETED',
+          totalQueries,
+          totalResults,
+          newOpportunities: generatedOpps.length,
+          scheduleFreq: parsed.scheduleFrequency ? (parsed.scheduleFrequency as any) : undefined,
+          isRecurring: !!parsed.isScheduled,
+          startedAt: new Date(Date.now() - 14000),
+          completedAt: new Date(),
+          config: parsed.config || {},
+        },
+      });
+    } catch (err: any) {
+      logger.warn(`[Discovery] Failed to persist campaign to Prisma: ${err.message}`);
+    }
+  }
+
   return success(res, newCampaign, 'Discovery campaign launched and completed successfully', 201);
 
 };
@@ -440,11 +528,39 @@ const handleGetCampaigns = async (req: AuthRequest, res: Response) => {
 
 
 
+  const organizationId = req.organizationId || orgId || 'org-demo-agency-id';
+
+  if (isPrismaOnline) {
+    try {
+      const whereClause: any = { client: { organizationId } };
+      if (reqClientId) whereClause.clientId = reqClientId;
+
+      const dbCampaigns = await prisma.discoveryCampaign.findMany({
+        where: whereClause,
+        include: { client: { select: { id: true, name: true } } },
+        orderBy: { createdAt: 'desc' },
+        take: limit,
+      });
+
+      if (dbCampaigns.length > 0) {
+        const mapped = dbCampaigns.map((c) => ({
+          ...c,
+          clientName: c.client?.name,
+          progressPercent: c.status === 'COMPLETED' ? 100 : 50,
+          queriesRun: c.totalQueries,
+          resultsFound: c.totalResults,
+          newOpportunitiesCount: c.newOpportunities,
+        }));
+        return success(res, mapped, 'Campaigns retrieved');
+      }
+    } catch (e: any) {
+      logger.warn(`[Discovery] Failed to fetch campaigns from Prisma: ${e.message}`);
+    }
+  }
+
   let filtered = [...DEMO_CAMPAIGNS];
 
   if (reqClientId) filtered = filtered.filter(c => c.clientId === reqClientId);
-
-
 
   return success(res, filtered, 'Campaigns retrieved');
 
