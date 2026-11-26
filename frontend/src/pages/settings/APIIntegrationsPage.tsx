@@ -93,8 +93,16 @@ export const APIIntegrationsPage: React.FC = () => {
     queryKey: ['integrations'],
     queryFn: async () => {
       try {
-        const res = await integrationsApi.getIntegrations();
-        return res.length > 0 ? res : defaultIntegrations;
+        const res: any = await integrationsApi.getIntegrations();
+        const configuredMap = new Set(
+          (Array.isArray(res) ? res : [])
+            .filter((c: any) => c.isActive !== false)
+            .map((c: any) => (c.provider || c.type || '').toUpperCase().replace(/[- ]/g, '_'))
+        );
+        return defaultIntegrations.map((integ) => ({
+          ...integ,
+          isConfigured: configuredMap.has(integ.type) || integ.isConfigured,
+        }));
       } catch {
         return defaultIntegrations;
       }
@@ -105,7 +113,7 @@ export const APIIntegrationsPage: React.FC = () => {
     mutationFn: (data: SaveIntegrationDTO) => integrationsApi.saveIntegration(data),
     onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ['integrations'] });
-      toast.success(`${updated.name} configured successfully`);
+      toast.success(`${updated?.name || 'Integration'} configured successfully`);
       setActiveConfigure(null);
       setCredentials({});
     },
@@ -283,10 +291,10 @@ export const APIIntegrationsPage: React.FC = () => {
 
               {activeConfigure.type === 'DATAFORSEO' && (
                 <>
-                  <FormField label="DataForSEO Login Email" required>
+                  <FormField label="DataForSEO API Login or Email" required>
                     <input
                       type="text"
-                      placeholder="account@dataforseo.com"
+                      placeholder="e.g. n854hjxwy3i6ttfcqh or your email"
                       value={credentials.login || ''}
                       onChange={(e) =>
                         setCredentials({ ...credentials, login: e.target.value })
@@ -294,10 +302,10 @@ export const APIIntegrationsPage: React.FC = () => {
                       className="w-full px-3 py-2 text-xs bg-surface border border-white/10 rounded-lg text-text-primary focus:outline-none focus:border-accent"
                     />
                   </FormField>
-                  <FormField label="DataForSEO Password / API Key" required>
+                  <FormField label="DataForSEO API Password / Key" required>
                     <input
                       type="password"
-                      placeholder="••••••••••••••••"
+                      placeholder="e.g. 826f7dc119d10743"
                       value={credentials.password || ''}
                       onChange={(e) =>
                         setCredentials({ ...credentials, password: e.target.value })
@@ -357,8 +365,9 @@ export const APIIntegrationsPage: React.FC = () => {
                 onClick={() =>
                   saveMutation.mutate({
                     type: activeConfigure.type,
+                    provider: activeConfigure.type.toLowerCase(),
                     credentials,
-                  })
+                  } as any)
                 }
                 className="px-5 py-2 text-xs font-bold rounded-lg bg-accent hover:bg-accent-hover text-white shadow-md shadow-indigo-600/25 flex items-center gap-2"
               >

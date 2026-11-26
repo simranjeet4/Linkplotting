@@ -3,6 +3,7 @@ import { IntegrationConfig, IntegrationType } from '../types';
 
 export interface SaveIntegrationDTO {
   type: IntegrationType;
+  provider?: string;
   credentials: Record<string, string>;
 }
 
@@ -13,7 +14,11 @@ export const integrationsApi = {
   },
 
   saveIntegration: async (data: SaveIntegrationDTO): Promise<IntegrationConfig> => {
-    const response = await apiClient.post<IntegrationConfig>('/integrations', data);
+    const payload = {
+      ...data,
+      provider: (data.provider || data.type).toLowerCase(),
+    };
+    const response = await apiClient.post<IntegrationConfig>('/integrations', payload);
     return response.data;
   },
 

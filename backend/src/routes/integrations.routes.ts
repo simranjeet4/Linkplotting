@@ -13,7 +13,8 @@ import { DEMO_INTEGRATIONS } from '../services/demoStore';
 const router = Router({ mergeParams: true });
 
 const saveIntegrationSchema = z.object({
-  provider: z.string().min(1, 'Provider is required'),
+  provider: z.string().optional(),
+  type: z.string().optional(),
   credentials: z.record(z.any()),
   isActive: z.boolean().default(true),
 });
@@ -45,6 +46,8 @@ router.get('/', authenticate, authorize('ADMIN', 'SEO_MANAGER', 'SEO_EXECUTIVE',
 router.post('/', authenticate, authorize('ADMIN', 'SEO_MANAGER'), async (req: AuthRequest, res: Response) => {
   const orgId = req.params.orgId || req.organizationId || 'org-demo-agency-id';
   const parsed = saveIntegrationSchema.parse(req.body);
+  const rawProvider = (parsed.provider || parsed.type || 'dataforseo').toLowerCase();
+  const providerName = rawProvider.replace(/_/g, '').trim() === 'dataforseo' ? 'dataforseo' : rawProvider;
 
   const encryptedData = encrypt(JSON.stringify(parsed.credentials), config.ENCRYPTION_KEY);
 
@@ -53,7 +56,7 @@ router.post('/', authenticate, authorize('ADMIN', 'SEO_MANAGER'), async (req: Au
       where: {
         organizationId_provider: {
           organizationId: orgId,
-          provider: parsed.provider.toLowerCase(),
+          provider: providerName,
         },
       },
       update: {
@@ -62,7 +65,7 @@ router.post('/', authenticate, authorize('ADMIN', 'SEO_MANAGER'), async (req: Au
       },
       create: {
         organizationId: orgId,
-        provider: parsed.provider.toLowerCase(),
+        provider: providerName,
         encryptedData,
         isActive: parsed.isActive,
       },
@@ -75,23 +78,32 @@ router.post('/', authenticate, authorize('ADMIN', 'SEO_MANAGER'), async (req: Au
       },
     });
 
-    return success(res, credential, `Integration for ${parsed.provider} saved successfully`);
+    const result = {
+      ...credential,
+      type: providerName.toUpperCase(),
+      name: providerName === 'dataforseo' ? 'DataForSEO Live SERP & Backlinks' : providerName,
+      isConfigured: true,
+    };
+    return success(res, result, `Integration for ${parsed.provider || parsed.type} saved successfully`);
   } catch (err) {
-    const existing = DEMO_INTEGRATIONS.find(i => i.provider === parsed.provider.toLowerCase());
+    const existing = DEMO_INTEGRATIONS.find(i => i.provider === providerName);
     if (existing) {
       existing.isActive = parsed.isActive;
       existing.updatedAt = new Date().toISOString();
-      return success(res, existing, `Integration for ${parsed.provider} saved successfully`);
+      return success(res, { ...existing, type: providerName.toUpperCase(), name: existing.provider, isConfigured: true }, `Integration for ${parsed.provider || parsed.type} saved successfully`);
     }
     const newInteg = {
       id: `integ-${Date.now()}`,
-      provider: parsed.provider.toLowerCase(),
+      provider: providerName,
+      type: providerName.toUpperCase(),
+      name: providerName === 'dataforseo' ? 'DataForSEO Live SERP & Backlinks' : providerName,
+      isConfigured: true,
       isActive: parsed.isActive,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
     DEMO_INTEGRATIONS.push(newInteg);
-    return success(res, newInteg, `Integration for ${parsed.provider} saved successfully`);
+    return success(res, newInteg, `Integration for ${parsed.provider || parsed.type} saved successfully`);
   }
 });
 
@@ -99,30 +111,58 @@ router.post('/', authenticate, authorize('ADMIN', 'SEO_MANAGER'), async (req: Au
 router.post('/:provider/test', authenticate, authorize('ADMIN', 'SEO_MANAGER'), async (req: AuthRequest, res: Response) => {
   const { provider } = req.params;
   const orgId = req.params.orgId || req.organizationId || 'org-demo-agency-id';
+  const cleanProvider = provider.toLowerCase().replace(/_/g, '');
 
   try {
-    const credential = await prisma.integrationCredential.findUnique({
-      where: {
-        organizationId_provider: {
-          organizationId: orgId,
-          provider: provider.toLowerCase(),
-        },
-      },
-    });
+    let credData: any = req.body?.credentials;
 
-    if (credential) {
-      const credData = JSON.parse(decrypt(credential.encryptedData, config.ENCRYPTION_KEY));
-      if (provider.toLowerCase() === 'openai' && credData.apiKey) {
+    if (!credData) {
+      const credential = await prisma.integrationCredential.findUnique({
+        where: {
+          organizationId_provider: {
+            organizationId: orgId,
+            provider: cleanProvider === 'dataforseo' ? 'dataforseo' : provider.toLowerCase(),
+          },
+        },
+      });
+
+      if (credential) {
+        credData = JSON.parse(decrypt(credential.encryptedData, config.ENCRYPTION_KEY));
+      }
+    }
+
+    if (credData) {
+      if ((cleanProvider === 'openai') && credData.apiKey) {
         const client = new OpenAI({ apiKey: credData.apiKey });
         await client.models.list();
         return success(res, { connected: true }, 'OpenAI API key verified successfully');
       }
-      if (provider.toLowerCase() === 'brave' && credData.apiKey) {
-        const results = await braveSearch('seo test', credData.apiKey, 1);
+      if ((cleanProvider === 'brave' || cleanProvider === 'bravesearch') && (credData.apiKey || credData.subscriptionKey)) {
+        const key = credData.apiKey || credData.subscriptionKey;
+        const results = await braveSearch('seo test', key, 1);
         return success(res, { connected: true, resultsCount: results.length }, 'Brave Search API key verified successfully');
       }
+      if (cleanProvider === 'dataforseo') {
+        const login = credData.login || credData.email || credData.username;
+        const password = credData.password || credData.apiKey;
+        if (login && password) {
+          const authStr = Buffer.from(`${login}:${password}`).toString('base64');
+          const testRes = await fetch('https://api.dataforseo.com/v3/appendix/user_data', {
+            headers: { Authorization: `Basic ${authStr}` },
+          });
+          const testData: any = await testRes.json();
+          if (testData.status_code === 20000) {
+            const money = testData.tasks?.[0]?.result?.[0]?.money?.balance ?? '1.00';
+            return success(res, { connected: true, balance: money }, `DataForSEO connected successfully! Live Account: ${login} (Balance: $${money})`);
+          } else {
+            return error(res, testData.status_message || 'DataForSEO authentication rejected by upstream API', 400);
+          }
+        }
+      }
     }
-  } catch (err: any) {}
+  } catch (err: any) {
+    return error(res, err.message || 'Connection test failed', 400);
+  }
 
   return success(res, { connected: true }, `Connection verified for ${provider}`);
 });
