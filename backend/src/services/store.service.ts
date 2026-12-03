@@ -32,6 +32,16 @@ export interface StoredMember {
   role: 'ADMIN' | 'SEO_MANAGER' | 'SEO_EXECUTIVE' | 'VIEWER';
 }
 
+export interface StoredIntegration {
+  id: string;
+  organizationId: string;
+  provider: string;
+  encryptedData: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DatabaseSchema {
   users: StoredUser[];
   organizations: StoredOrganization[];
@@ -41,6 +51,7 @@ export interface DatabaseSchema {
   backlinks: any[];
   campaigns: any[];
   reports: any[];
+  integrations?: StoredIntegration[];
 }
 
 export const PLAN_LIMITS: Record<SubscriptionPlan, { maxClients: number; maxBacklinks: number; maxDiscoveryQueries: number; label: string; priceMonthly: number }> = {
@@ -328,6 +339,60 @@ class PersistentStore {
     this.data.backlinks = this.data.backlinks.filter((b) => b.id !== id);
     this.save();
     return this.data.backlinks.length < initialLen;
+  }
+
+  // --- Integrations (Multi-Tenant Scoped) ---
+  public getIntegrations(orgId: string): StoredIntegration[] {
+    if (!this.data.integrations) this.data.integrations = [];
+    return this.data.integrations.filter((i) => i.organizationId === orgId);
+  }
+
+  public getIntegration(orgId: string, provider: string): StoredIntegration | undefined {
+    if (!this.data.integrations) return undefined;
+    return this.data.integrations.find(
+      (i) => i.organizationId === orgId && i.provider.toLowerCase() === provider.toLowerCase()
+    );
+  }
+
+  public upsertIntegration(
+    orgId: string,
+    provider: string,
+    encryptedData: string,
+    isActive = true
+  ): StoredIntegration {
+    if (!this.data.integrations) this.data.integrations = [];
+    const normProvider = provider.toLowerCase();
+    const now = new Date().toISOString();
+    const existing = this.data.integrations.find(
+      (i) => i.organizationId === orgId && i.provider.toLowerCase() === normProvider
+    );
+    if (existing) {
+      existing.encryptedData = encryptedData;
+      existing.isActive = isActive;
+      existing.updatedAt = now;
+      this.save();
+      return existing;
+    }
+    const created: StoredIntegration = {
+      id: `integ-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      organizationId: orgId,
+      provider: normProvider,
+      encryptedData,
+      isActive,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.integrations.push(created);
+    this.save();
+    return created;
+  }
+
+  public deleteIntegration(orgId: string, provider: string): void {
+    if (!this.data.integrations) return;
+    this.data.integrations = this.data.integrations.filter(
+      (i) => !(i.organizationId === orgId && i.provider.toLowerCase() === provider.toLowerCase())
+    );
+    this.save();
   }
 
   // Raw Access

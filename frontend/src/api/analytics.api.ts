@@ -30,6 +30,7 @@ export const analyticsApi = {
   getCompetitorIntelligence: async (clientId: string): Promise<{
     isLicensedProviderConfigured: boolean;
     providerName?: string;
+    liveError?: string;
     competitors: Array<{
       domain: string;
       authority: number;

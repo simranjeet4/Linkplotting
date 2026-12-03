@@ -1,10 +1,13 @@
 import { Router, Response } from 'express';
-import { prisma } from '../config/prisma';
+import { prisma, isPrismaOnline } from '../config/prisma';
 import { authenticate, AuthRequest } from '../middleware/auth';
 import { authorize } from '../middleware/authorize';
 import { success } from '../utils/apiResponse';
 import { BacklinkStatus, OpportunityStatus, OutreachStatus } from '@prisma/client';
 import { DEMO_OPPORTUNITIES, DEMO_BACKLINKS, DEMO_EMAILS, DEMO_CLIENTS } from '../services/demoStore';
+import { dbStore } from '../services/store.service';
+import { dataForSeoService } from '../services/seo/dataforseo.service';
+import { getIntegrationCredentials } from '../services/credentials.service';
 
 const router = Router({ mergeParams: true });
 
@@ -403,57 +406,77 @@ const handleCompetitorIntelligence = async (req: AuthRequest, res: Response) => 
   const orgId = req.params.orgId || req.organizationId || 'org-demo-agency-id';
 
   // Check if dataforseo or ahrefs credentials exist
-  let isConfigured = false;
-  let providerName: string | undefined = undefined;
+  const dfsCreds = await getIntegrationCredentials(orgId, 'dataforseo');
+  const ahrefsCreds = await getIntegrationCredentials(orgId, 'ahrefs');
+  const isDfsEnvConfigured = await dataForSeoService.isConfigured(orgId);
 
-  try {
-    const cred = await prisma.integrationCredential.findFirst({
-      where: {
-        organizationId: orgId,
-        provider: { in: ['dataforseo', 'ahrefs'] },
-        isActive: true,
-      },
-    });
-    if (cred) {
-      isConfigured = true;
-      providerName = cred.provider;
+  const isConfigured = Boolean(dfsCreds || ahrefsCreds || isDfsEnvConfigured);
+  const providerName = dfsCreds || isDfsEnvConfigured ? 'dataforseo' : ahrefsCreds ? 'ahrefs' : undefined;
+
+  // Lookup client & tracked competitors
+  let clientWebsite = '';
+  let competitorDomains: string[] = [];
+
+  if (isPrismaOnline) {
+    try {
+      const dbClient = await prisma.client.findFirst({
+        where: { id: clientId, organizationId: orgId },
+        include: { competitors: true },
+      });
+      if (dbClient) {
+        clientWebsite = dbClient.websiteUrl || '';
+        competitorDomains = (dbClient.competitors || []).map((c) => c.domain).filter(Boolean);
+      }
+    } catch {
+      // fallback to dbStore
     }
-  } catch {
-    // Database offline
   }
 
-  // Return realistic intelligence data, clearly indicating whether live SEO index is active
-  return success(res, {
-    isLicensedProviderConfigured: isConfigured,
-    providerName,
-    competitors: [
+  if (!clientWebsite && competitorDomains.length === 0) {
+    const localClient = dbStore.getClientById(orgId, clientId) || DEMO_CLIENTS.find((c) => c.id === clientId);
+    if (localClient) {
+      clientWebsite = localClient.websiteUrl || localClient.website || '';
+      competitorDomains = (localClient.competitors || [])
+        .map((c: any) => (typeof c === 'string' ? c : c.domain || c.name))
+        .filter(Boolean);
+    }
+  }
+
+  // If DataForSEO is active and client has competitors, query live DataForSEO APIs
+  if ((dfsCreds || isDfsEnvConfigured) && competitorDomains.length > 0) {
+    const liveData = await dataForSeoService.getCompetitorIntelligence(orgId, clientWebsite, competitorDomains);
+    return success(
+      res,
       {
-        domain: 'competitor-a.com',
-        authority: isConfigured ? 68 : 0,
-        backlinksCount: isConfigured ? 4250 : 0,
-        sharedBacklinks: isConfigured ? 34 : 0,
-        uniqueOpportunities: isConfigured ? 112 : 0,
+        isLicensedProviderConfigured: isConfigured,
+        providerName,
+        competitors: liveData.competitors,
+        linkGapOpportunities: liveData.linkGapOpportunities,
+        liveError: liveData.error,
       },
-      {
-        domain: 'competitor-b.org',
-        authority: isConfigured ? 54 : 0,
-        backlinksCount: isConfigured ? 1890 : 0,
-        sharedBacklinks: isConfigured ? 18 : 0,
-        uniqueOpportunities: isConfigured ? 65 : 0,
-      },
-    ],
-    linkGapOpportunities: isConfigured
-      ? [
-          {
-            domain: 'techcrunch.com',
-            url: 'https://techcrunch.com/best-tools-2026',
-            competitorsLinking: ['competitor-a.com', 'competitor-b.org'],
-            domainRating: 92,
-            estimatedTraffic: 1450000,
-          },
-        ]
-      : [],
-  }, 'Competitor intelligence retrieved');
+      liveData.error
+        ? `Competitor intelligence loaded (DataForSEO notice: ${liveData.error})`
+        : 'Live competitor intelligence retrieved from DataForSEO'
+    );
+  }
+
+  // Return structured state when no competitors or provider configured yet
+  return success(
+    res,
+    {
+      isLicensedProviderConfigured: isConfigured,
+      providerName,
+      competitors: competitorDomains.map((dom) => ({
+        domain: dom,
+        authority: 0,
+        backlinksCount: 0,
+        sharedBacklinks: 0,
+        uniqueOpportunities: 0,
+      })),
+      linkGapOpportunities: [],
+    },
+    'Competitor intelligence retrieved'
+  );
 };
 
 router.get('/competitor/:clientId', authenticate, authorize('ADMIN', 'SEO_MANAGER', 'SEO_EXECUTIVE', 'VIEWER'), handleCompetitorIntelligence);

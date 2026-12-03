@@ -316,6 +316,10 @@ export type IntegrationType =
   | 'OPENAI'
   | 'BRAVE_SEARCH'
   | 'DATAFORSEO'
+  | 'WORDPRESS'
+  | 'DEVTO'
+  | 'HASHNODE'
+  | 'TELEGRAPH'
   | 'AHREFS'
   | 'GSC'
   | 'GMAIL'
@@ -325,7 +329,7 @@ export interface IntegrationConfig {
   type: IntegrationType;
   name: string;
   description: string;
-  category: 'AI' | 'SEARCH' | 'SEO_METRICS' | 'EMAIL';
+  category: 'AI' | 'SEARCH' | 'SEO_METRICS' | 'PUBLISHING' | 'EMAIL';
   isRequired: boolean;
   isConfigured: boolean;
   lastTestedAt?: string;

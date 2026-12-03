@@ -21,6 +21,9 @@ interface Platform {
   name: string;
   da: number;
   type: string;
+  mode?: 'LIVE_API' | 'MANUAL_DRAFT';
+  requiresConfig?: boolean;
+  isConfigured?: boolean;
   status: string;
   speed: string;
 }
@@ -30,8 +33,8 @@ export const AutoPosterPage: React.FC = () => {
   const clients = Array.isArray(rawClients) ? rawClients : [];
   const [platforms, setPlatforms] = useState<Platform[]>([]);
   const [selectedClient, setSelectedClient] = useState<string>('');
-  const [selectedPlatform, setSelectedPlatform] = useState<string>('tradeindia.com');
-  const [postingType, setPostingType] = useState<'directory_citation' | 'guest_article' | 'profile_listing'>('directory_citation');
+  const [selectedPlatform, setSelectedPlatform] = useState<string>('telegra.ph');
+  const [postingType, setPostingType] = useState<'directory_citation' | 'guest_article' | 'profile_listing'>('guest_article');
   const [customAnchor, setCustomAnchor] = useState('');
   const [isPosting, setIsPosting] = useState(false);
   const [terminalLogs, setTerminalLogs] = useState<string[]>([]);
@@ -104,13 +107,20 @@ export const AutoPosterPage: React.FC = () => {
       });
 
       const resData = res.data?.data || res.data;
-      const srcUrl = resData?.sourceUrl || `https://www.${selectedPlatform}`;
-      const msg = res.data?.message || 'Backlink auto-posted successfully!';
+      const srcUrl = resData?.sourceUrl || `https://${selectedPlatform}`;
+      const msg = res.data?.message || 'Backlink request completed!';
 
-      setTerminalLogs((prev) => [
-        ...prev,
-        `[4/4] SUCCESS: Backlink verified HTTP 200 OK at ${srcUrl}! Added to continuous monitoring.`,
-      ]);
+      if (resData?.mode === 'LIVE_API') {
+        setTerminalLogs((prev) => [
+          ...prev,
+          `[4/4] SUCCESS: Live article published at ${srcUrl} (HTTP ${resData.httpStatus || 200}, ${resData.rel}, verified=${resData.linkVerified ? 'YES' : 'PENDING'}).`,
+        ]);
+      } else {
+        setTerminalLogs((prev) => [
+          ...prev,
+          `[4/4] DRAFT SAVED: ${msg} (Target: ${srcUrl})`,
+        ]);
+      }
 
       toast.success(msg);
       loadRecentBacklinks();
@@ -225,8 +235,22 @@ export const AutoPosterPage: React.FC = () => {
                       <div className="text-xs font-bold text-white flex items-center gap-1.5">
                         <Globe className="w-3.5 h-3.5 text-indigo-400" />
                         <span>{p.domain}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                            p.mode === 'MANUAL_DRAFT'
+                              ? 'bg-amber-500/15 text-amber-300'
+                              : 'bg-emerald-500/15 text-emerald-400'
+                          }`}
+                        >
+                          {p.mode === 'MANUAL_DRAFT' ? 'Draft' : 'Live API'}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-text-secondary mt-0.5">{p.name}</div>
+                      <div className="text-[11px] text-text-secondary mt-0.5">
+                        {p.name}
+                        {p.requiresConfig && !p.isConfigured && (
+                          <span className="ml-1.5 text-amber-400 font-semibold">(Configure Key in Settings)</span>
+                        )}
+                      </div>
                     </div>
                     <div className="text-right">
                       <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[11px] font-bold">
@@ -373,7 +397,7 @@ export const AutoPosterPage: React.FC = () => {
                     <td className="py-3 text-indigo-300">"{post.anchorText || 'Editorial link'}"</td>
                     <td className="py-3">
                       <span className="px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-400 font-semibold text-[10px]">
-                        {post.rel || 'dofollow'}
+                        {post.rel || (post.isFollow === false ? 'nofollow' : 'dofollow')}
                       </span>
                     </td>
                     <td className="py-3">
@@ -382,10 +406,17 @@ export const AutoPosterPage: React.FC = () => {
                       </span>
                     </td>
                     <td className="py-3">
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[10px] font-semibold">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Live (200 OK)</span>
-                      </span>
+                      {post.status === 'LIVE' || post.status === 'ACTIVE' ? (
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 text-[10px] font-semibold">
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Live (200 OK)</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 text-[10px] font-semibold">
+                          <Clock className="w-3 h-3" />
+                          <span>{post.status || 'PENDING_VERIFICATION'}</span>
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 text-right">
                       <a

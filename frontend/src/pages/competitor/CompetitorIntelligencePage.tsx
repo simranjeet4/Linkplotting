@@ -125,11 +125,28 @@ export const CompetitorIntelligencePage: React.FC = () => {
           </button>
         </div>
       ) : (
-        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs">
-          <span className="text-emerald-400 font-semibold">
-            Licensed Provider Connected: {data?.providerName?.toUpperCase()}
-          </span>
-          <span className="text-text-secondary">Sync frequency: Weekly active crawl</span>
+        <div className="space-y-3">
+          <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-xs">
+            <span className="text-emerald-400 font-semibold">
+              Licensed Provider Connected: {data?.providerName?.toUpperCase()}
+            </span>
+            <span className="text-text-secondary">Live API queries enabled</span>
+          </div>
+          {data?.liveError && (
+            <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 flex items-center justify-between gap-4">
+              <span>
+                <strong>DataForSEO Notice:</strong> {data.liveError}
+              </span>
+              <a
+                href="https://app.dataforseo.com/"
+                target="_blank"
+                rel="noreferrer"
+                className="px-3 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 font-semibold whitespace-nowrap"
+              >
+                Open DataForSEO Panel
+              </a>
+            </div>
+          )}
         </div>
       )}
 

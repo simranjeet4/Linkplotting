@@ -12,6 +12,7 @@ import {
   Mail,
   Zap,
   Lock,
+  Globe,
 } from 'lucide-react';
 import { integrationsApi, SaveIntegrationDTO } from '../../api/integrations.api';
 import { IntegrationConfig, IntegrationType } from '../../types';
@@ -49,10 +50,42 @@ export const APIIntegrationsPage: React.FC = () => {
     {
       type: 'DATAFORSEO',
       name: 'DataForSEO Live SERP & Backlinks',
-      description: 'Fetches live Domain Authority, Referring Domain counts, and organic traffic metrics.',
+      description: 'Fetches live SERP prospects, Domain Authority, Referring Domains, and Competitor Link Gaps.',
       category: 'SEO_METRICS',
       isRequired: false,
       isConfigured: false,
+    },
+    {
+      type: 'WORDPRESS',
+      name: 'WordPress REST API',
+      description: 'Publish real live SEO guest posts with dofollow backlinks directly to any WordPress site.',
+      category: 'PUBLISHING',
+      isRequired: false,
+      isConfigured: false,
+    },
+    {
+      type: 'DEVTO',
+      name: 'Dev.to Articles API',
+      description: 'Publish live technical and SaaS articles with canonical & contextual links on dev.to.',
+      category: 'PUBLISHING',
+      isRequired: false,
+      isConfigured: false,
+    },
+    {
+      type: 'HASHNODE',
+      name: 'Hashnode GraphQL API',
+      description: 'Publish live long-form blog posts with backlinks to your Hashnode publication.',
+      category: 'PUBLISHING',
+      isRequired: false,
+      isConfigured: false,
+    },
+    {
+      type: 'TELEGRAPH',
+      name: 'Telegraph Instant Publisher',
+      description: 'Zero-key public publishing on telegra.ph for instant HTTP 200 verified articles.',
+      category: 'PUBLISHING',
+      isRequired: false,
+      isConfigured: true,
     },
     {
       type: 'AHREFS',
@@ -152,6 +185,8 @@ export const APIIntegrationsPage: React.FC = () => {
         return <Search className="w-5 h-5 text-cyan-400" />;
       case 'SEO_METRICS':
         return <Database className="w-5 h-5 text-amber-400" />;
+      case 'PUBLISHING':
+        return <Globe className="w-5 h-5 text-purple-400" />;
       default:
         return <Mail className="w-5 h-5 text-emerald-400" />;
     }
@@ -314,6 +349,99 @@ export const APIIntegrationsPage: React.FC = () => {
                     />
                   </FormField>
                 </>
+              )}
+
+              {activeConfigure.type === 'WORDPRESS' && (
+                <>
+                  <FormField label="WordPress Site URL" required>
+                    <input
+                      type="text"
+                      placeholder="https://yourblog.com"
+                      value={credentials.siteUrl || ''}
+                      onChange={(e) =>
+                        setCredentials({ ...credentials, siteUrl: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-xs bg-surface border border-white/10 rounded-lg text-text-primary focus:outline-none focus:border-accent"
+                    />
+                  </FormField>
+                  <FormField label="WordPress Username" required>
+                    <input
+                      type="text"
+                      placeholder="admin"
+                      value={credentials.username || ''}
+                      onChange={(e) =>
+                        setCredentials({ ...credentials, username: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-xs bg-surface border border-white/10 rounded-lg text-text-primary focus:outline-none focus:border-accent"
+                    />
+                  </FormField>
+                  <FormField label="Application Password" hint="Create under WordPress Users -> Profile -> Application Passwords" required>
+                    <input
+                      type="password"
+                      placeholder="xxxx xxxx xxxx xxxx"
+                      value={credentials.applicationPassword || ''}
+                      onChange={(e) =>
+                        setCredentials({ ...credentials, applicationPassword: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-xs bg-surface border border-white/10 rounded-lg text-text-primary focus:outline-none focus:border-accent"
+                    />
+                  </FormField>
+                </>
+              )}
+
+              {activeConfigure.type === 'DEVTO' && (
+                <FormField label="Dev.to API Key" hint="Generate at dev.to/settings/extensions" required>
+                  <input
+                    type="password"
+                    placeholder="devto_api_key_••••••••"
+                    value={credentials.apiKey || ''}
+                    onChange={(e) =>
+                      setCredentials({ ...credentials, apiKey: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-xs bg-surface border border-white/10 rounded-lg text-text-primary focus:outline-none focus:border-accent"
+                  />
+                </FormField>
+              )}
+
+              {activeConfigure.type === 'HASHNODE' && (
+                <>
+                  <FormField label="Hashnode Personal Access Token" hint="Generate at hashnode.com/settings/developer" required>
+                    <input
+                      type="password"
+                      placeholder="••••••••-••••-••••-••••"
+                      value={credentials.token || ''}
+                      onChange={(e) =>
+                        setCredentials({ ...credentials, token: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-xs bg-surface border border-white/10 rounded-lg text-text-primary focus:outline-none focus:border-accent"
+                    />
+                  </FormField>
+                  <FormField label="Publication ID" hint="Found in your Hashnode blog dashboard URL" required>
+                    <input
+                      type="text"
+                      placeholder="650a1b2c3d4e5f..."
+                      value={credentials.publicationId || ''}
+                      onChange={(e) =>
+                        setCredentials({ ...credentials, publicationId: e.target.value })
+                      }
+                      className="w-full px-3 py-2 text-xs bg-surface border border-white/10 rounded-lg text-text-primary focus:outline-none focus:border-accent"
+                    />
+                  </FormField>
+                </>
+              )}
+
+              {activeConfigure.type === 'TELEGRAPH' && (
+                <FormField label="Author Name (Optional)" hint="Telegraph works without an API key — optional custom author name">
+                  <input
+                    type="text"
+                    placeholder="Editorial Desk"
+                    value={credentials.authorName || ''}
+                    onChange={(e) =>
+                      setCredentials({ ...credentials, authorName: e.target.value })
+                    }
+                    className="w-full px-3 py-2 text-xs bg-surface border border-white/10 rounded-lg text-text-primary focus:outline-none focus:border-accent"
+                  />
+                </FormField>
               )}
 
               {activeConfigure.type === 'RESEND' && (

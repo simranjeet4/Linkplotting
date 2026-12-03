@@ -8,6 +8,7 @@ import { isSafeUrl, extractDomain } from '../utils/validators';
 import { BacklinkStatus } from '@prisma/client';
 import { dbStore } from '../services/store.service';
 import { DEMO_BACKLINKS } from '../services/demoStore';
+import { checkLiveBacklinkOnPage } from '../services/monitoring/verifier.service';
 
 const router = Router({ mergeParams: true });
 
@@ -173,23 +174,90 @@ router.get('/:id', authenticate, authorize('ADMIN', 'SEO_MANAGER', 'SEO_EXECUTIV
   return error(res, 'Backlink not found', 404);
 });
 
-// POST /backlinks/:id/verify
+// POST /backlinks/:id/verify - Live HTTP fetch & anchor check
 router.post('/:id/verify', authenticate, authorize('ADMIN', 'SEO_MANAGER', 'SEO_EXECUTIVE'), async (req: AuthRequest, res: Response) => {
   const { id } = req.params;
   const orgId = req.params.orgId || req.organizationId || req.organization?.id || 'org-demo-agency-id';
 
-  const updated = dbStore.updateBacklink(id, {
-    lastVerified: new Date().toISOString(),
-    status: 'ACTIVE',
-    healthStatus: 'HEALTHY',
-    httpStatus: 200,
-  });
-
-  if (updated) {
-    return success(res, updated, 'Backlink verified successfully: HTTP 200 OK, anchor verified.');
+  let backlink: any = null;
+  if (isPrismaOnline) {
+    try {
+      backlink = await prisma.acquiredBacklink.findFirst({
+        where: { id, client: { organizationId: orgId } },
+      });
+    } catch {}
   }
 
-  return error(res, 'Backlink not found', 404);
+  if (!backlink) {
+    backlink = dbStore.getBacklinks(orgId).find((b) => b.id === id);
+  }
+
+  if (!backlink) {
+    return error(res, 'Backlink not found', 404);
+  }
+
+  const check = await checkLiveBacklinkOnPage(backlink.sourceUrl, backlink.targetUrl);
+  const now = new Date();
+
+  if (isPrismaOnline) {
+    try {
+      await prisma.acquiredBacklink.update({
+        where: { id: backlink.id },
+        data: {
+          status: check.status,
+          isFollow: check.linkFound ? check.isFollow : backlink.isFollow,
+          lastCheckedAt: now,
+          lastLiveAt: check.status === BacklinkStatus.LIVE ? now : undefined,
+          lostAt: check.status === BacklinkStatus.LOST ? now : undefined,
+          firstVerifiedAt: !backlink.firstVerifiedAt && check.linkFound ? now : undefined,
+        },
+      });
+      await prisma.backlinkVerification.create({
+        data: {
+          backlinkId: backlink.id,
+          httpStatus: check.httpStatus,
+          pageAccessible: check.pageAccessible,
+          linkFound: check.linkFound,
+          foundAnchorText: check.foundAnchorText,
+          isFollow: check.isFollow,
+          status: check.status,
+          errorMessage: check.errorMessage,
+        },
+      });
+    } catch {}
+  }
+
+  const updated = dbStore.updateBacklink(id, {
+    lastVerified: now.toISOString(),
+    lastCheckedAt: now.toISOString(),
+    status: check.status,
+    isFollow: check.linkFound ? check.isFollow : backlink.isFollow,
+    rel: check.linkFound ? (check.isFollow ? 'dofollow' : 'nofollow') : backlink.rel,
+    healthStatus: check.status === BacklinkStatus.LIVE ? 'HEALTHY' : 'LOST',
+    httpStatus: check.httpStatus,
+  });
+
+  const payload = updated || {
+    ...backlink,
+    status: check.status,
+    httpStatus: check.httpStatus,
+    isFollow: check.isFollow,
+    lastCheckedAt: now.toISOString(),
+  };
+
+  if (check.status === BacklinkStatus.LIVE) {
+    return success(
+      res,
+      payload,
+      `Live backlink verified: HTTP ${check.httpStatus} (${check.isFollow ? 'dofollow' : 'nofollow'}), anchor "${check.foundAnchorText || backlink.anchorText}"`
+    );
+  }
+
+  return success(
+    res,
+    payload,
+    `Verification completed: ${check.errorMessage || `Status ${check.status} (HTTP ${check.httpStatus})`}`
+  );
 });
 
 // DELETE /backlinks/:id
